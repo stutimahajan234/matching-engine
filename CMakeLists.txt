@@ -7,4 +7,4 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 
-add_executable(matching_engine engine/main.cpp)
+add_executable(matching_engine engine/main.cpp engine/order_book.cpp)

@@ -1,9 +1,10 @@
 #include <iostream>
-#include "types.hpp"
-using namespace std;
+
+#include "order_book.hpp"
 
 int main() {
-    cout 
-    << "Matching Engine Setup Successful!" << endl;
+    lob::OrderBook book;
+    std::cout << "orders in book: " << book.order_count() << "\n";
+    std::cout << "has best bid? " << book.best_bid().has_value() << "\n";
     return 0;
 }
