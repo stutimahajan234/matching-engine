@@ -37,6 +37,8 @@ private:
     std::map<Price, OrderList> asks_;                       // best (lowest) first
     std::unordered_map<OrderId, Location> lookup_;
     SeqNum next_seq_ = 1;
+
+        void rest(const Order& order);   // put an order into the book and the lookup table
 };
 
 }  // namespace lob
