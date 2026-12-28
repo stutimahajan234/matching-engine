@@ -38,6 +38,7 @@ Events:
 - Rejected(id, reason): InvalidQty | InvalidPrice | DuplicateId | UnknownId
 
 Events are emitted in the order they occur: Accepted, then Trades in match order, then Cancelled (market-order leftover only).
+- A modify that loses priority (price change or qty increase) emits Cancelled, then the events of a new limit order for the same id (Accepted, then any Trades).
 
 ## 5. Invariants (must hold after every operation)
 1. The book is never crossed: best bid < best ask.

@@ -54,5 +54,24 @@ int main() {
     std::cout << "Example 2: Market(7, Sell, 9)\n";
     print(book.market(7, Side::Sell, 9));
     show(book);
+
+    std::cout << "Example 3:\n";
+    print(book.limit(8, Side::Sell, 102, 4));
+    print(book.limit(9, Side::Sell, 102, 1));
+    print(book.cancel(8));
+    print(book.market(10, Side::Buy, 6));
+    print(book.cancel(42));
+    show(book);
+
+    std::cout << "Modify tests:\n";
+    print(book.limit(11, Side::Buy, 99, 5));      // queue at 99: id5(3), id11(5)
+    print(book.modify(11, 99, 2));                // qty decrease: keeps place
+    print(book.modify(5, 99, 10));                // qty increase: goes to the back
+    print(book.modify(11, 99, 0));                // invalid quantity
+    print(book.limit(12, Side::Sell, 105, 4));
+    show(book);
+    std::cout << "modify(12, 99, 4): price change that crosses\n";
+    print(book.modify(12, 99, 4));
+    show(book);
     return 0;
 }

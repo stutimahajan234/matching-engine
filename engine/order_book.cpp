@@ -40,6 +40,14 @@ void match(BookSide& opposite, Lookup& lookup, Order& incoming,
     }
 }
 
+// Remove one resting order from its price level; drop the level if it becomes empty.
+template <typename BookSide, typename Loc>
+void erase_from_book(BookSide& side, const Loc& loc) {
+    auto level = side.find(loc.price);
+    level->second.erase(loc.it);
+    if (level->second.empty()) side.erase(level);
+}
+
 }  // namespace
 
 std::vector<Event> OrderBook::limit(OrderId id, Side side, Price price, Quantity qty) {
@@ -99,9 +107,65 @@ std::vector<Event> OrderBook::market(OrderId id, Side side, Quantity qty) {
     return events;
 }
 
-// Still stubs: next step
-std::vector<Event> OrderBook::cancel(OrderId) { return {}; }
-std::vector<Event> OrderBook::modify(OrderId, Price, Quantity) { return {}; }
+std::vector<Event> OrderBook::cancel(OrderId id) {
+    std::vector<Event> events;
+
+    auto found = lookup_.find(id);
+    if (found == lookup_.end()) {                     // unknown or already filled
+        events.push_back(Rejected{id, RejectReason::UnknownId});
+        return events;
+    }
+
+    Location loc = found->second;
+    Quantity remaining = loc.it->qty;
+
+    if (loc.side == Side::Buy) erase_from_book(bids_, loc);
+    else                       erase_from_book(asks_, loc);
+    lookup_.erase(found);
+
+    events.push_back(Cancelled{id, remaining});
+    return events;
+}
+
+std::vector<Event> OrderBook::modify(OrderId id, Price new_price, Quantity new_qty) {
+    std::vector<Event> events;
+
+    auto found = lookup_.find(id);
+    if (found == lookup_.end()) {
+        events.push_back(Rejected{id, RejectReason::UnknownId});
+        return events;
+    }
+    if (new_qty <= 0) {
+        events.push_back(Rejected{id, RejectReason::InvalidQty});
+        return events;
+    }
+    if (new_price <= 0) {
+        events.push_back(Rejected{id, RejectReason::InvalidPrice});
+        return events;
+    }
+
+    Location loc = found->second;
+    Order& order = *loc.it;
+
+    // Same price and quantity not increased: change in place, keep queue position.
+    if (new_price == loc.price && new_qty <= order.qty) {
+        order.qty = new_qty;
+        events.push_back(Modified{id, new_qty});
+        return events;
+    }
+
+    // Otherwise: cancel + new order (loses priority; may even match right away).
+    Side side = loc.side;
+    Quantity old_qty = order.qty;
+    if (side == Side::Buy) erase_from_book(bids_, loc);
+    else                   erase_from_book(asks_, loc);
+    lookup_.erase(found);
+    events.push_back(Cancelled{id, old_qty});
+
+    std::vector<Event> more = limit(id, side, new_price, new_qty);
+    events.insert(events.end(), more.begin(), more.end());
+    return events;
+}
 
 std::optional<Price> OrderBook::best_bid() const {
     if (bids_.empty()) return std::nullopt;
