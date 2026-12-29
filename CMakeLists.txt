@@ -24,9 +24,13 @@ target_include_directories(lob PUBLIC engine)
 add_executable(matching_engine engine/main.cpp)
 target_link_libraries(matching_engine PRIVATE lob)
 
+# Benchmark
+add_executable(bench bench/bench.cpp)
+target_link_libraries(bench PRIVATE lob)
+
 # Tests
 enable_testing()
-add_executable(tests tests/test_order_book.cpp)
+add_executable(tests tests/test_order_book.cpp tests/test_random.cpp)
 target_link_libraries(tests PRIVATE lob Catch2::Catch2WithMain)
 
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)

@@ -288,4 +288,5 @@ TEST_CASE("Modify: invalid requests are rejected and change nothing") {
     REQUIRE(ev.size() == 1u);
     check_rejected(ev[0], 1, RejectReason::InvalidPrice);
 
-    check_book(b, 1, 100, std::nullop
+    check_book(b, 1, 100, std::nullopt);
+}

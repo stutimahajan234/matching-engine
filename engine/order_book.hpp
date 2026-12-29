@@ -23,6 +23,8 @@ public:
     std::optional<Price> best_bid() const;
     std::optional<Price> best_ask() const;
     std::size_t order_count() const;
+    bool check_invariants() const;
+    void reserve(std::size_t expected_orders);   // pre-size the id lookup (avoids resize pauses)   // true if every book rule holds (used by tests)
 
 private:
     using OrderList = std::list<Order>;  // FIFO queue at one price

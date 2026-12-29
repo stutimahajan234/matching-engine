@@ -177,6 +177,40 @@ std::optional<Price> OrderBook::best_ask() const {
     return asks_.begin()->first;
 }
 
+bool OrderBook::check_invariants() const {
+    std::size_t total = 0;
+
+    auto check_side = [&](const auto& side_map, Side side) {
+        for (const auto& [price, queue] : side_map) {
+            if (queue.empty()) return false;                  // no empty price levels
+            SeqNum prev_seq = 0;
+            for (auto it = queue.begin(); it != queue.end(); ++it) {
+                const Order& o = *it;
+                if (o.qty <= 0) return false;                 // no empty orders
+                if (o.price != price || o.side != side) return false;
+                if (o.seq <= prev_seq) return false;          // oldest first
+                prev_seq = o.seq;
+
+                auto found = lookup_.find(o.id);              // lookup must know this order
+                if (found == lookup_.end()) return false;
+                const Location& loc = found->second;
+                if (loc.side != side || loc.price != price) return false;
+                if (&*loc.it != &o) return false;             // and point at this exact order
+                ++total;
+            }
+        }
+        return true;
+    };
+
+    if (!check_side(bids_, Side::Buy)) return false;
+    if (!check_side(asks_, Side::Sell)) return false;
+    if (total != lookup_.size()) return false;                // nothing extra in the lookup
+    if (!bids_.empty() && !asks_.empty() &&
+        bids_.begin()->first >= asks_.begin()->first)
+        return false;                                         // book never crossed
+    return true;
+}
+void OrderBook::reserve(std::size_t expected_orders) { lookup_.reserve(expected_orders); }
 std::size_t OrderBook::order_count() const { return lookup_.size(); }
 
 }  // namespace lob
