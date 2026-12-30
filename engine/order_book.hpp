@@ -1,7 +1,7 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <functional>
-#include <list>
 #include <map>
 #include <optional>
 #include <unordered_map>
@@ -31,23 +31,40 @@ public:
     std::optional<Price> best_ask() const;
     std::size_t order_count() const;
     bool check_invariants() const;               // true if every book rule holds (used by tests)
-    void reserve(std::size_t expected_orders);   // pre-size the id lookup (avoids resize pauses)
+    void reserve(std::size_t expected_orders);   // pre-size the internal tables (avoids resize pauses)
 
 private:
-    using OrderList = std::list<Order>;  // FIFO queue at one price
+    static constexpr std::uint32_t kNil = 0xFFFFFFFFu;   // "no node" marker
 
-    struct Location {                    // where an order lives, for fast cancel
-        Side side;
-        Price price;
-        OrderList::iterator it;
+    struct Node {                     // one resting order, stored in the slab
+        Order order;
+        std::uint32_t prev;           // neighbours in the same price level (slab indices)
+        std::uint32_t next;
     };
 
-    std::map<Price, OrderList, std::greater<Price>> bids_;  // best (highest) first
-    std::map<Price, OrderList> asks_;                       // best (lowest) first
-    std::unordered_map<OrderId, Location> lookup_;
+    struct Level {                    // all resting orders at one price, oldest first
+        std::uint32_t head = kNil;
+        std::uint32_t tail = kNil;
+    };
+
+    std::vector<Node> nodes_;         // the slab: every resting order lives here
+    std::uint32_t free_head_ = kNil;  // first unused slot (unused slots are chained via `next`)
+    std::map<Price, Level, std::greater<Price>> bids_;   // best (highest) first
+    std::map<Price, Level> asks_;                        // best (lowest) first
+    std::unordered_map<OrderId, std::uint32_t> lookup_;  // order id -> slab index
     SeqNum next_seq_ = 1;
 
-    void rest(const Order& order);   // put an order into the book and the lookup table
+    std::uint32_t alloc_node(const Order& order);
+    void free_node(std::uint32_t idx);
+    void append(Level& level, std::uint32_t idx);   // add to the back of a price level
+    void unlink(Level& level, std::uint32_t idx);   // remove from a price level
+    void rest(const Order& order);                  // put an order into the book
+
+    template <typename BookSide>
+    void match(BookSide& opposite, Order& incoming, bool is_market, std::vector<Event>& events);
+
+    template <typename BookSide>
+    void remove_resting(BookSide& side, std::uint32_t idx);   // used by cancel and modify
 };
 
 }  // namespace lob
