@@ -4,9 +4,9 @@
 #include <functional>
 #include <map>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
+#include "id_table.hpp"
 #include "types.hpp"
 
 namespace lob {
@@ -51,7 +51,7 @@ private:
     std::uint32_t free_head_ = kNil;  // first unused slot (unused slots are chained via `next`)
     std::map<Price, Level, std::greater<Price>> bids_;   // best (highest) first
     std::map<Price, Level> asks_;                        // best (lowest) first
-    std::unordered_map<OrderId, std::uint32_t> lookup_;  // order id -> slab index
+    IdTable lookup_;                  // order id -> slab index (flat hash table)
     SeqNum next_seq_ = 1;
 
     std::uint32_t alloc_node(const Order& order);

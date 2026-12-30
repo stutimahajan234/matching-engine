@@ -43,7 +43,7 @@ void OrderBook::rest(const Order& order) {
     const std::uint32_t idx = alloc_node(order);     // may grow the slab: hold no references across this
     Level& level = (order.side == Side::Buy) ? bids_[order.price] : asks_[order.price];
     append(level, idx);
-    lookup_[order.id] = idx;
+    lookup_.insert(order.id, idx);
 }
 
 // ---------------- matching and removal ----------------
@@ -107,7 +107,7 @@ void OrderBook::limit(OrderId id, Side side, Price price, Quantity qty,
         out.push_back(Rejected{id, RejectReason::InvalidPrice});
         return;
     }
-    if (lookup_.count(id) > 0) {
+    if (lookup_.contains(id)) {
         out.push_back(Rejected{id, RejectReason::DuplicateId});
         return;
     }
@@ -126,7 +126,7 @@ void OrderBook::market(OrderId id, Side side, Quantity qty, std::vector<Event>& 
         out.push_back(Rejected{id, RejectReason::InvalidQty});
         return;
     }
-    if (lookup_.count(id) > 0) {
+    if (lookup_.contains(id)) {
         out.push_back(Rejected{id, RejectReason::DuplicateId});
         return;
     }
@@ -142,17 +142,16 @@ void OrderBook::market(OrderId id, Side side, Quantity qty, std::vector<Event>& 
 }
 
 void OrderBook::cancel(OrderId id, std::vector<Event>& out) {
-    auto found = lookup_.find(id);
-    if (found == lookup_.end()) {                     // unknown or already filled
+    const std::uint32_t idx = lookup_.find(id);
+    if (idx == IdTable::kEmpty) {                     // unknown or already filled
         out.push_back(Rejected{id, RejectReason::UnknownId});
         return;
     }
 
-    const std::uint32_t idx = found->second;
     const Quantity remaining = nodes_[idx].order.qty;
     const Side side = nodes_[idx].order.side;
 
-    lookup_.erase(found);
+    lookup_.erase(id);
     if (side == Side::Buy) remove_resting(bids_, idx);
     else                   remove_resting(asks_, idx);
 
@@ -161,8 +160,8 @@ void OrderBook::cancel(OrderId id, std::vector<Event>& out) {
 
 void OrderBook::modify(OrderId id, Price new_price, Quantity new_qty,
                        std::vector<Event>& out) {
-    auto found = lookup_.find(id);
-    if (found == lookup_.end()) {
+    const std::uint32_t idx = lookup_.find(id);
+    if (idx == IdTable::kEmpty) {
         out.push_back(Rejected{id, RejectReason::UnknownId});
         return;
     }
@@ -175,7 +174,6 @@ void OrderBook::modify(OrderId id, Price new_price, Quantity new_qty,
         return;
     }
 
-    const std::uint32_t idx = found->second;
     Order& order = nodes_[idx].order;
 
     // Same price and quantity not increased: change in place, keep queue position.
@@ -188,7 +186,7 @@ void OrderBook::modify(OrderId id, Price new_price, Quantity new_qty,
     // Otherwise: cancel + new order (loses priority; may even match right away).
     const Side side = order.side;
     const Quantity old_qty = order.qty;
-    lookup_.erase(found);
+    lookup_.erase(id);
     if (side == Side::Buy) remove_resting(bids_, idx);
     else                   remove_resting(asks_, idx);
     out.push_back(Cancelled{id, old_qty});
@@ -252,8 +250,7 @@ bool OrderBook::check_invariants() const {
                 if (o.seq <= prev_seq) return false;                      // oldest first
                 prev_seq = o.seq;
 
-                auto found = lookup_.find(o.id);                          // lookup points here
-                if (found == lookup_.end() || found->second != idx) return false;
+                if (lookup_.find(o.id) != idx) return false;              // lookup points here
 
                 prev = idx;
                 if (++live > nodes_.size()) return false;                 // guards against loops
