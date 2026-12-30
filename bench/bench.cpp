@@ -56,44 +56,62 @@ std::vector<Op> make_workload(std::size_t n, std::uint64_t seed) {
     return ops;
 }
 
-// Run one operation, return how many events it produced.
-std::size_t apply(OrderBook& book, const Op& op) {
+// Run one operation, reusing the caller's event buffer. Returns the event count.
+std::size_t apply(OrderBook& book, const Op& op, std::vector<Event>& out) {
+    out.clear();
     switch (op.type) {
-        case OpType::Limit:  return book.limit(op.id, op.side, op.price, op.qty).size();
-        case OpType::Market: return book.market(op.id, op.side, op.qty).size();
-        case OpType::Cancel: return book.cancel(op.id).size();
+        case OpType::Limit:  book.limit(op.id, op.side, op.price, op.qty, out);  break;
+        case OpType::Market: book.market(op.id, op.side, op.qty, out);           break;
+        case OpType::Cancel: book.cancel(op.id, out);                            break;
     }
-    return 0;
+    return out.size();
+}
+
+struct Throughput {
+    double secs;
+    std::size_t events;
+    std::size_t resting;
+};
+
+// One timed run over the whole workload on a fresh book.
+Throughput run_throughput(const std::vector<Op>& ops, std::vector<Event>& buf) {
+    OrderBook book;
+    book.reserve(ops.size() / 2);
+    std::size_t events = 0;
+    const auto t0 = Clock::now();
+    for (const Op& op : ops) events += apply(book, op, buf);
+    const auto t1 = Clock::now();
+    return {std::chrono::duration<double>(t1 - t0).count(), events, book.order_count()};
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
     std::size_t n = 2'000'000;
+    int reps = 1;                       // repeat the throughput pass (handy for profiling)
     if (argc > 1) n = std::stoull(argv[1]);
+    if (argc > 2) reps = std::stoi(argv[2]);
 
     std::printf("Generating %zu operations...\n", n);
     const std::vector<Op> ops = make_workload(n, 42);
+    std::vector<Event> buf;             // one event buffer, reused for every call
+    buf.reserve(64);
+
+    {   // warm-up run, result thrown away
+        OrderBook warm;
+        for (std::size_t i = 0; i < ops.size() / 10; ++i) apply(warm, ops[i], buf);
+    }
 
     // ---- Pass 1: throughput (no per-operation timing, so no timer overhead) ----
-    {
-        OrderBook warm;                                   // warm-up run, result thrown away
-        for (std::size_t i = 0; i < ops.size() / 10; ++i) apply(warm, ops[i]);
-    }
-    std::size_t events = 0;
-    OrderBook book;
-    book.reserve(ops.size() / 2);
-    const auto t0 = Clock::now();
-    for (const Op& op : ops) events += apply(book, op);
-    const auto t1 = Clock::now();
+    Throughput r{};
+    for (int i = 0; i < reps; ++i) r = run_throughput(ops, buf);
 
-    const double secs = std::chrono::duration<double>(t1 - t0).count();
     std::printf("\n== Throughput ==\n");
     std::printf("operations:      %zu\n", ops.size());
-    std::printf("time:            %.3f s\n", secs);
-    std::printf("throughput:      %.2f M ops/s\n", static_cast<double>(ops.size()) / secs / 1e6);
-    std::printf("events emitted:  %zu\n", events);
-    std::printf("resting orders:  %zu at the end\n", book.order_count());
+    std::printf("time:            %.3f s\n", r.secs);
+    std::printf("throughput:      %.2f M ops/s\n", static_cast<double>(ops.size()) / r.secs / 1e6);
+    std::printf("events emitted:  %zu\n", r.events);
+    std::printf("resting orders:  %zu at the end\n", r.resting);
 
     // ---- Pass 2: latency per operation ----
     OrderBook book2;
@@ -103,10 +121,10 @@ int main(int argc, char** argv) {
 
     std::uint32_t max_ns = 0;
     std::size_t max_index = 0;
-    std::size_t slow_ops = 0;                         // operations slower than 100 microseconds
+    std::size_t slow_ops = 0;                             // operations slower than 100 microseconds
     for (std::size_t i = 0; i < ops.size(); ++i) {
         const auto a = Clock::now();
-        apply(book2, ops[i]);
+        apply(book2, ops[i], buf);
         const auto b = Clock::now();
         const auto ns = static_cast<std::uint32_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count());
@@ -114,6 +132,7 @@ int main(int argc, char** argv) {
         if (ns > max_ns) { max_ns = ns; max_index = i; }
         if (ns > 100000) ++slow_ops;
     }
+
     std::sort(lat.begin(), lat.end());
     auto pct = [&](double p) {
         return lat[static_cast<std::size_t>(p * static_cast<double>(lat.size() - 1))];
@@ -125,6 +144,6 @@ int main(int argc, char** argv) {
     std::printf("p99.9:  %u\n", pct(0.999));
     std::printf("max:    %u\n", lat.back());
     std::printf("slowest op was #%zu of %zu; ops slower than 100 us: %zu\n",
-        max_index, ops.size(), slow_ops);
+                max_index, ops.size(), slow_ops);
     return 0;
 }

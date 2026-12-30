@@ -13,7 +13,14 @@ namespace lob {
 
 class OrderBook {
 public:
-    // Each action returns the events it produced (spec section 4)
+    // Fast API: events are appended to `out`. The caller can clear() and reuse
+    // the same vector, so no memory is allocated per call.
+    void limit(OrderId id, Side side, Price price, Quantity qty, std::vector<Event>& out);
+    void market(OrderId id, Side side, Quantity qty, std::vector<Event>& out);
+    void cancel(OrderId id, std::vector<Event>& out);
+    void modify(OrderId id, Price new_price, Quantity new_qty, std::vector<Event>& out);
+
+    // Convenience API: returns a new vector each call (used by tests and the demo)
     std::vector<Event> limit(OrderId id, Side side, Price price, Quantity qty);
     std::vector<Event> market(OrderId id, Side side, Quantity qty);
     std::vector<Event> cancel(OrderId id);
@@ -23,8 +30,8 @@ public:
     std::optional<Price> best_bid() const;
     std::optional<Price> best_ask() const;
     std::size_t order_count() const;
-    bool check_invariants() const;
-    void reserve(std::size_t expected_orders);   // pre-size the id lookup (avoids resize pauses)   // true if every book rule holds (used by tests)
+    bool check_invariants() const;               // true if every book rule holds (used by tests)
+    void reserve(std::size_t expected_orders);   // pre-size the id lookup (avoids resize pauses)
 
 private:
     using OrderList = std::list<Order>;  // FIFO queue at one price
@@ -40,7 +47,7 @@ private:
     std::unordered_map<OrderId, Location> lookup_;
     SeqNum next_seq_ = 1;
 
-        void rest(const Order& order);   // put an order into the book and the lookup table
+    void rest(const Order& order);   // put an order into the book and the lookup table
 };
 
 }  // namespace lob

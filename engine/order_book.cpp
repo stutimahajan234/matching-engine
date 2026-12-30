@@ -50,31 +50,31 @@ void erase_from_book(BookSide& side, const Loc& loc) {
 
 }  // namespace
 
-std::vector<Event> OrderBook::limit(OrderId id, Side side, Price price, Quantity qty) {
-    std::vector<Event> events;
+// ---------------- fast API: events appended to `out` ----------------
 
+void OrderBook::limit(OrderId id, Side side, Price price, Quantity qty,
+                      std::vector<Event>& out) {
     // Validation (spec section 2)
     if (qty <= 0) {
-        events.push_back(Rejected{id, RejectReason::InvalidQty});
-        return events;
+        out.push_back(Rejected{id, RejectReason::InvalidQty});
+        return;
     }
     if (price <= 0) {
-        events.push_back(Rejected{id, RejectReason::InvalidPrice});
-        return events;
+        out.push_back(Rejected{id, RejectReason::InvalidPrice});
+        return;
     }
     if (lookup_.count(id) > 0) {
-        events.push_back(Rejected{id, RejectReason::DuplicateId});
-        return events;
+        out.push_back(Rejected{id, RejectReason::DuplicateId});
+        return;
     }
 
     Order order{id, side, price, qty, next_seq_++};
-    events.push_back(Accepted{id, side, price, qty});
+    out.push_back(Accepted{id, side, price, qty});
 
-    if (side == Side::Buy) match(asks_, lookup_, order, false, events);
-    else                   match(bids_, lookup_, order, false, events);
+    if (side == Side::Buy) match(asks_, lookup_, order, false, out);
+    else                   match(bids_, lookup_, order, false, out);
 
     if (order.qty > 0) rest(order);                  // leftover waits in the book
-    return events;
 }
 
 void OrderBook::rest(const Order& order) {
@@ -84,36 +84,31 @@ void OrderBook::rest(const Order& order) {
     lookup_[order.id] = Location{order.side, order.price, std::prev(queue.end())};
 }
 
-std::vector<Event> OrderBook::market(OrderId id, Side side, Quantity qty) {
-    std::vector<Event> events;
-
+void OrderBook::market(OrderId id, Side side, Quantity qty, std::vector<Event>& out) {
     if (qty <= 0) {
-        events.push_back(Rejected{id, RejectReason::InvalidQty});
-        return events;
+        out.push_back(Rejected{id, RejectReason::InvalidQty});
+        return;
     }
     if (lookup_.count(id) > 0) {
-        events.push_back(Rejected{id, RejectReason::DuplicateId});
-        return events;
+        out.push_back(Rejected{id, RejectReason::DuplicateId});
+        return;
     }
 
     Order order{id, side, 0, qty, next_seq_++};      // price 0 = market
-    events.push_back(Accepted{id, side, 0, qty});
+    out.push_back(Accepted{id, side, 0, qty});
 
-    if (side == Side::Buy) match(asks_, lookup_, order, true, events);
-    else                   match(bids_, lookup_, order, true, events);
+    if (side == Side::Buy) match(asks_, lookup_, order, true, out);
+    else                   match(bids_, lookup_, order, true, out);
 
     if (order.qty > 0)                                // book ran out: cancel the rest
-        events.push_back(Cancelled{id, order.qty});
-    return events;
+        out.push_back(Cancelled{id, order.qty});
 }
 
-std::vector<Event> OrderBook::cancel(OrderId id) {
-    std::vector<Event> events;
-
+void OrderBook::cancel(OrderId id, std::vector<Event>& out) {
     auto found = lookup_.find(id);
     if (found == lookup_.end()) {                     // unknown or already filled
-        events.push_back(Rejected{id, RejectReason::UnknownId});
-        return events;
+        out.push_back(Rejected{id, RejectReason::UnknownId});
+        return;
     }
 
     Location loc = found->second;
@@ -123,25 +118,23 @@ std::vector<Event> OrderBook::cancel(OrderId id) {
     else                       erase_from_book(asks_, loc);
     lookup_.erase(found);
 
-    events.push_back(Cancelled{id, remaining});
-    return events;
+    out.push_back(Cancelled{id, remaining});
 }
 
-std::vector<Event> OrderBook::modify(OrderId id, Price new_price, Quantity new_qty) {
-    std::vector<Event> events;
-
+void OrderBook::modify(OrderId id, Price new_price, Quantity new_qty,
+                       std::vector<Event>& out) {
     auto found = lookup_.find(id);
     if (found == lookup_.end()) {
-        events.push_back(Rejected{id, RejectReason::UnknownId});
-        return events;
+        out.push_back(Rejected{id, RejectReason::UnknownId});
+        return;
     }
     if (new_qty <= 0) {
-        events.push_back(Rejected{id, RejectReason::InvalidQty});
-        return events;
+        out.push_back(Rejected{id, RejectReason::InvalidQty});
+        return;
     }
     if (new_price <= 0) {
-        events.push_back(Rejected{id, RejectReason::InvalidPrice});
-        return events;
+        out.push_back(Rejected{id, RejectReason::InvalidPrice});
+        return;
     }
 
     Location loc = found->second;
@@ -150,8 +143,8 @@ std::vector<Event> OrderBook::modify(OrderId id, Price new_price, Quantity new_q
     // Same price and quantity not increased: change in place, keep queue position.
     if (new_price == loc.price && new_qty <= order.qty) {
         order.qty = new_qty;
-        events.push_back(Modified{id, new_qty});
-        return events;
+        out.push_back(Modified{id, new_qty});
+        return;
     }
 
     // Otherwise: cancel + new order (loses priority; may even match right away).
@@ -160,12 +153,38 @@ std::vector<Event> OrderBook::modify(OrderId id, Price new_price, Quantity new_q
     if (side == Side::Buy) erase_from_book(bids_, loc);
     else                   erase_from_book(asks_, loc);
     lookup_.erase(found);
-    events.push_back(Cancelled{id, old_qty});
+    out.push_back(Cancelled{id, old_qty});
 
-    std::vector<Event> more = limit(id, side, new_price, new_qty);
-    events.insert(events.end(), more.begin(), more.end());
-    return events;
+    limit(id, side, new_price, new_qty, out);
 }
+
+// ---------------- convenience API: returns a fresh vector ----------------
+
+std::vector<Event> OrderBook::limit(OrderId id, Side side, Price price, Quantity qty) {
+    std::vector<Event> out;
+    limit(id, side, price, qty, out);
+    return out;
+}
+
+std::vector<Event> OrderBook::market(OrderId id, Side side, Quantity qty) {
+    std::vector<Event> out;
+    market(id, side, qty, out);
+    return out;
+}
+
+std::vector<Event> OrderBook::cancel(OrderId id) {
+    std::vector<Event> out;
+    cancel(id, out);
+    return out;
+}
+
+std::vector<Event> OrderBook::modify(OrderId id, Price new_price, Quantity new_qty) {
+    std::vector<Event> out;
+    modify(id, new_price, new_qty, out);
+    return out;
+}
+
+// ---------------- read-only helpers ----------------
 
 std::optional<Price> OrderBook::best_bid() const {
     if (bids_.empty()) return std::nullopt;
@@ -210,7 +229,9 @@ bool OrderBook::check_invariants() const {
         return false;                                         // book never crossed
     return true;
 }
+
 void OrderBook::reserve(std::size_t expected_orders) { lookup_.reserve(expected_orders); }
+
 std::size_t OrderBook::order_count() const { return lookup_.size(); }
 
 }  // namespace lob
