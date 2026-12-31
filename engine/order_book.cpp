@@ -278,6 +278,15 @@ bool OrderBook::check_invariants() const {
     return true;
 }
 
+void OrderBook::clear() {
+    nodes_.clear();          // keeps its capacity
+    free_head_ = kNil;
+    bids_.clear();
+    asks_.clear();
+    lookup_.clear();
+    next_seq_ = 1;
+}
+
 void OrderBook::reserve(std::size_t expected_orders) {
     lookup_.reserve(expected_orders);
     nodes_.reserve(expected_orders);

@@ -32,6 +32,7 @@ public:
     std::size_t order_count() const;
     bool check_invariants() const;               // true if every book rule holds (used by tests)
     void reserve(std::size_t expected_orders);   // pre-size the internal tables (avoids resize pauses)
+    void clear();
 
 private:
     static constexpr std::uint32_t kNil = 0xFFFFFFFFu;   // "no node" marker

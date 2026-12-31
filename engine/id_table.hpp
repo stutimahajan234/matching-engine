@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <utility>
 #include <vector>
+#include <algorithm>
 
 #include "types.hpp"
 
@@ -56,7 +57,11 @@ public:
         slots_[i].value = kEmpty;
         --size_;
     }
-
+    // Remove every entry but keep the allocated array.
+    void clear() {
+        std::fill(slots_.begin(), slots_.end(), Slot{0, kEmpty});
+        size_ = 0;
+    }
     // Make room for n entries up front, so the table never has to grow mid-run.
     void reserve(std::size_t n) {
         std::size_t cap = slots_.size();

@@ -73,10 +73,10 @@ struct Throughput {
     std::size_t resting;
 };
 
-// One timed run over the whole workload on a fresh book.
-Throughput run_throughput(const std::vector<Op>& ops, std::vector<Event>& buf) {
-    OrderBook book;
-    book.reserve(ops.size() / 2);
+// One timed run over the whole workload. The book is emptied first (keeping its memory),
+// so repeated runs measure the engine and not memory setup or teardown.
+Throughput run_throughput(OrderBook& book, const std::vector<Op>& ops, std::vector<Event>& buf) {
+    book.clear();
     std::size_t events = 0;
     const auto t0 = Clock::now();
     for (const Op& op : ops) events += apply(book, op, buf);
@@ -104,7 +104,9 @@ int main(int argc, char** argv) {
 
     // ---- Pass 1: throughput (no per-operation timing, so no timer overhead) ----
     Throughput r{};
-    for (int i = 0; i < reps; ++i) r = run_throughput(ops, buf);
+    OrderBook book;
+    book.reserve(ops.size() / 2);
+    for (int i = 0; i < reps; ++i) r = run_throughput(book, ops, buf);
 
     std::printf("\n== Throughput ==\n");
     std::printf("operations:      %zu\n", ops.size());
@@ -114,8 +116,7 @@ int main(int argc, char** argv) {
     std::printf("resting orders:  %zu at the end\n", r.resting);
 
     // ---- Pass 2: latency per operation ----
-    OrderBook book2;
-    book2.reserve(ops.size() / 2);
+    book.clear();                       // reuse the already-warmed book from pass 1
     std::vector<std::uint32_t> lat;
     lat.reserve(ops.size());
 
@@ -124,7 +125,7 @@ int main(int argc, char** argv) {
     std::size_t slow_ops = 0;                             // operations slower than 100 microseconds
     for (std::size_t i = 0; i < ops.size(); ++i) {
         const auto a = Clock::now();
-        apply(book2, ops[i], buf);
+        apply(book, ops[i], buf);
         const auto b = Clock::now();
         const auto ns = static_cast<std::uint32_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count());
